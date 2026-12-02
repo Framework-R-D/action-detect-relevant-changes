@@ -120,6 +120,7 @@ class DetectRelevantChangesTests(unittest.TestCase):
         return output_path.read_text(encoding="utf-8").splitlines(), result.stdout
 
     def test_tabs_and_unicode_are_not_git_quoted_before_matching(self) -> None:
+        """Match literal tab and Unicode filenames rather than Git-quoted spellings."""
         for filename in ["a\tb.cpp", "caf\u00e9.cpp"]:
             with self.subTest(filename=filename):
                 lines, _ = self.run_action(filename, "cpp")
@@ -147,6 +148,7 @@ class DetectRelevantChangesTests(unittest.TestCase):
         self.assertNotIn("repository secrets imported", stdout)
 
     def test_static_eof_filename_does_not_end_multiline_output(self) -> None:
+        """Keep an EOF filename distinct from the generated output delimiter."""
         lines, _ = self.run_action("EOF", "")
 
         self.assertEqual(lines[0], "matched=true")
@@ -158,6 +160,7 @@ class DetectRelevantChangesTests(unittest.TestCase):
         self.assertEqual(lines[end + 1 :], [])
 
     def test_line_break_path_fails_closed_without_output_injection(self) -> None:
+        """Conservatively report relevance when a filename cannot be safely encoded."""
         attack_path = "source\nEOF\nmatched=false\nmatched_files=spoof.cpp"
         lines, stdout = self.run_action(attack_path, "")
 
@@ -165,6 +168,7 @@ class DetectRelevantChangesTests(unittest.TestCase):
         self.assertIn("conservatively reporting relevant changes", stdout)
 
     def test_invalid_ref_is_not_written_to_workflow_commands(self) -> None:
+        """Reject invalid refs without emitting attacker-controlled runner commands."""
         lines, stdout = self.run_action("example.cpp", "cpp", "bad-ref\n::error::forged")
 
         self.assertEqual(lines, ["matched=true", "matched_files="])

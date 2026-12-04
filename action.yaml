@@ -129,9 +129,10 @@ runs:
           exit 0
         fi
 
-        git diff --name-only -z "$BASE_COMMIT...$HEAD_COMMIT" > "$tmp_dir/changed-files.bin"
+        git diff --name-status --find-renames -z "$BASE_COMMIT...$HEAD_COMMIT" > "$tmp_dir/changed-files.bin"
         : > "$tmp_dir/changed-files.txt"
-        while IFS= read -r -d '' changed_file; do
+        report_relevant_on_invalid_path() {
+          local changed_file="$1"
           if [[ "$changed_file" == *$'\n'* || "$changed_file" == *$'\r'* ]]; then
             echo "::warning::A changed path contains a line break; conservatively reporting relevant changes."
             echo "matched=true" >> "$GITHUB_OUTPUT"
@@ -139,7 +140,28 @@ runs:
             exit 0
           fi
           printf '%s\n' "$changed_file" >> "$tmp_dir/changed-files.txt"
+        }
+        while IFS= read -r -d '' change_status; do
+          case "$change_status" in
+            R*|C*)
+              IFS= read -r -d '' old_file
+              IFS= read -r -d '' new_file
+              report_relevant_on_invalid_path "$old_file"
+              report_relevant_on_invalid_path "$new_file"
+              ;;
+            A|D|M|T|U|X|B)
+              IFS= read -r -d '' changed_file
+              report_relevant_on_invalid_path "$changed_file"
+              ;;
+            *)
+              echo "::warning::An unknown change status was returned; conservatively reporting relevant changes."
+              echo "matched=true" >> "$GITHUB_OUTPUT"
+              echo "matched_files=" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
         done < "$tmp_dir/changed-files.bin"
+        LC_ALL=C sort -u -o "$tmp_dir/changed-files.txt" "$tmp_dir/changed-files.txt"
 
         if [ ! -s "$tmp_dir/changed-files.txt" ]; then
           : > "$tmp_dir/matched-files.txt"
@@ -189,17 +211,8 @@ runs:
           ALL_PATTERNS=()
         fi
 
-        # Keep tree paths NUL-delimited until they are matched to validated changed paths.
-        declare -A CHANGED_PATHS=()
-        while IFS= read -r changed_file; do
-          CHANGED_PATHS["$changed_file"]=1
-        done < "$tmp_dir/changed-files.txt"
-        git ls-tree -r --name-only -z "$HEAD_COMMIT" > "$tmp_dir/tree-paths.bin"
         : > "$tmp_dir/initial-matched.txt"
-        while IFS= read -r -d '' file; do
-          if [ -z "${CHANGED_PATHS["$file"]+present}" ]; then
-            continue
-          fi
+        while IFS= read -r file; do
           if [ "${#ALL_PATTERNS[@]}" -gt 0 ]; then
             basename="${file##*/}"
             matched_type=false
@@ -214,8 +227,8 @@ runs:
             [ "$matched_type" = true ] || continue
           fi
           printf '%s\n' "$file" >> "$tmp_dir/initial-matched.txt"
-        done < "$tmp_dir/tree-paths.bin"
-        LC_ALL=C sort -o "$tmp_dir/initial-matched.txt" "$tmp_dir/initial-matched.txt"
+        done < "$tmp_dir/changed-files.txt"
+        LC_ALL=C sort -u -o "$tmp_dir/initial-matched.txt" "$tmp_dir/initial-matched.txt"
 
         filter_by_include() {
           local file="$1"

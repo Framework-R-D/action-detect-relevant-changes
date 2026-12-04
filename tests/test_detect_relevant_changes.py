@@ -48,7 +48,11 @@ class DetectRelevantChangesTests(unittest.TestCase):
     """Verify normal paths and line-break output injection defenses."""
 
     def make_repository(
-        self, changed_path: str, base_files: dict[str, str] | None = None
+        self,
+        changed_path: str,
+        base_files: dict[str, str] | None = None,
+        deleted_path: str | None = None,
+        rename_to: str | None = None,
     ) -> tuple[Path, str, str, Path, Path]:
         """Create a two-commit repository and isolated runner output paths."""
         temp_dir = tempfile.TemporaryDirectory(prefix="detect-changes-test-")
@@ -70,10 +74,19 @@ class DetectRelevantChangesTests(unittest.TestCase):
         git(repository, "commit", "--quiet", "-m", "base")
         base_ref = git(repository, "rev-parse", "HEAD")
 
-        changed_file = repository / changed_path
-        changed_file.parent.mkdir(parents=True, exist_ok=True)
-        changed_file.write_text("changed\n", encoding="utf-8")
-        git(repository, "add", "--", changed_path)
+        if deleted_path:
+            (repository / deleted_path).unlink()
+            git(repository, "add", "-u", "--", deleted_path)
+        elif rename_to:
+            renamed_file = repository / rename_to
+            renamed_file.parent.mkdir(parents=True, exist_ok=True)
+            (repository / changed_path).rename(renamed_file)
+            git(repository, "add", "--all")
+        else:
+            changed_file = repository / changed_path
+            changed_file.parent.mkdir(parents=True, exist_ok=True)
+            changed_file.write_text("changed\n", encoding="utf-8")
+            git(repository, "add", "--", changed_path)
         git(repository, "commit", "--quiet", "-m", "change")
         head_ref = git(repository, "rev-parse", "HEAD")
 
@@ -88,10 +101,12 @@ class DetectRelevantChangesTests(unittest.TestCase):
         file_type: str,
         base_ref_override: str | None = None,
         base_files: dict[str, str] | None = None,
+        deleted_path: str | None = None,
+        rename_to: str | None = None,
     ) -> tuple[list[str], str]:
         """Execute the action with sentinel-only environment values."""
         repository, base_ref, head_ref, runner_temp, output_path = self.make_repository(
-            changed_path, base_files
+            changed_path, base_files, deleted_path, rename_to
         )
         environment = {
             "PATH": os.environ["PATH"],
@@ -126,6 +141,30 @@ class DetectRelevantChangesTests(unittest.TestCase):
                 lines, _ = self.run_action(filename, "cpp")
                 self.assertEqual(lines[0], "matched=true")
                 self.assertIn(filename, lines)
+
+    def test_deletion_of_relevant_file_is_retained_as_a_change(self) -> None:
+        """A deleted head-tree path remains relevant to the file-type filter."""
+        lines, _ = self.run_action(
+            "", "cpp", base_files={"removed.cpp": "base\n"}, deleted_path="removed.cpp"
+        )
+        self.assertEqual(lines[0], "matched=true")
+        self.assertIn("removed.cpp", lines)
+
+    def test_deletion_outside_requested_file_type_remains_irrelevant(self) -> None:
+        """Retain type filtering when a nonmatching path is deleted."""
+        lines, _ = self.run_action(
+            "", "cpp", base_files={"removed.txt": "base\n"}, deleted_path="removed.txt"
+        )
+        self.assertEqual(lines, ["matched=false", "matched_files="])
+
+    def test_rename_from_relevant_extension_retains_both_paths(self) -> None:
+        """Match the removed side of a rename even when its destination no longer matches."""
+        lines, _ = self.run_action(
+            "old.cpp", "cpp", base_files={"old.cpp": "base\n"}, rename_to="new.txt"
+        )
+        self.assertEqual(lines[0], "matched=true")
+        self.assertIn("old.cpp", lines)
+        self.assertNotIn("new.txt", lines)
 
     def test_unchanged_newline_path_cannot_create_a_type_match(self) -> None:
         """Tree-only newline paths cannot split into a changed path entry."""

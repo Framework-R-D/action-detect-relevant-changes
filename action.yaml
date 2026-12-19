@@ -262,12 +262,16 @@ runs:
         done < "$tmp_dir/initial-matched.txt"
 
         if [ -s "$tmp_dir/matched-files.txt" ]; then
-          echo "matched=true" >> "$GITHUB_OUTPUT"
-          delimiter="EOF_$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
+          new_output_delimiter() {
+            printf -v delimiter 'EOF_%04x%04x%04x%04x%04x%04x%04x%04x' \
+              "$RANDOM" "$RANDOM" "$RANDOM" "$RANDOM" "$RANDOM" "$RANDOM" "$RANDOM" "$RANDOM"
+          }
+          new_output_delimiter
           while grep -Fqx -- "$delimiter" "$tmp_dir/matched-files.txt"; do
-            delimiter="EOF_$(python3 -I -c 'import secrets; print(secrets.token_hex(16))')"
+            new_output_delimiter
           done
           {
+            printf 'matched=true\n'
             printf 'matched_files<<%s\n' "$delimiter"
             cat "$tmp_dir/matched-files.txt"
             printf '%s\n' "$delimiter"

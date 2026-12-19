@@ -103,13 +103,22 @@ class DetectRelevantChangesTests(unittest.TestCase):
         base_files: dict[str, str] | None = None,
         deleted_path: str | None = None,
         rename_to: str | None = None,
+        python_unavailable: bool = False,
     ) -> tuple[list[str], str]:
         """Execute the action with sentinel-only environment values."""
         repository, base_ref, head_ref, runner_temp, output_path = self.make_repository(
             changed_path, base_files, deleted_path, rename_to
         )
+        path_entries = [os.environ["PATH"]]
+        if python_unavailable:
+            shim_dir = runner_temp / "bin"
+            shim_dir.mkdir()
+            python_shim = shim_dir / "python3"
+            python_shim.write_text("#!/bin/sh\nexit 97\n", encoding="utf-8")
+            python_shim.chmod(0o755)
+            path_entries.insert(0, str(shim_dir))
         environment = {
-            "PATH": os.environ["PATH"],
+            "PATH": os.pathsep.join(path_entries),
             "HOME": str(repository),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -196,6 +205,18 @@ class DetectRelevantChangesTests(unittest.TestCase):
         self.assertRegex(delimiter, r"EOF_[0-9a-f]{32}")
         end = lines.index(delimiter, 2)
         self.assertEqual(lines[2:end], ["EOF"])
+        self.assertEqual(lines[end + 1 :], [])
+
+    def test_delimiter_generation_uses_bash_without_python(self) -> None:
+        """Prepare the complete output using the action's existing Bash runtime."""
+        lines, _ = self.run_action("ordinary.cpp", "cpp", python_unavailable=True)
+
+        self.assertEqual(lines[0], "matched=true")
+        output_name, delimiter = lines[1].split("<<", 1)
+        self.assertEqual(output_name, "matched_files")
+        self.assertRegex(delimiter, r"EOF_[0-7][0-9a-f]{31}")
+        end = lines.index(delimiter, 2)
+        self.assertEqual(lines[2:end], ["ordinary.cpp"])
         self.assertEqual(lines[end + 1 :], [])
 
     def test_line_break_path_fails_closed_without_output_injection(self) -> None:

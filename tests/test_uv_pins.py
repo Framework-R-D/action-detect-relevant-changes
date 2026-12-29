@@ -34,5 +34,17 @@ class UVPinTests(unittest.TestCase):
             step for step in steps if step.get("uses", "").startswith("astral-sh/setup-uv@")
         ]
         self.assertEqual(len(installers), 1)
-        self.assertEqual(installers[0]["with"]["version"], "0.13.4")
-        self.assertNotIn("version-file", installers[0]["with"])
+        install = installers[0]
+        self.assertEqual(
+            install["with"]["version-file"], "workflow-tools/.github/format-tools/pyproject.toml"
+        )
+        self.assertNotIn("version", install["with"])
+        trusted = [step for step in steps if step.get("with", {}).get("path") == "workflow-tools"]
+        self.assertEqual(len(trusted), 1)
+        checkout = trusted[0]
+        self.assertTrue(checkout.get("uses", "").startswith("actions/checkout@"))
+        self.assertLess(steps.index(checkout), steps.index(install))
+        self.assertEqual(checkout["with"]["repository"], "${{ github.repository }}")
+        self.assertEqual(checkout["with"]["ref"], "${{ github.workflow_sha }}")
+        self.assertEqual(checkout["with"]["sparse-checkout"], ".github/format-tools")
+        self.assertIs(checkout["with"]["persist-credentials"], False)
